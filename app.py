@@ -213,7 +213,6 @@ def parse_coords_text(text):
     if not text:
         return None
     s = text.strip()
-    # صيغة الدرجات: 21°06'12.3"N 39°15'02.1"E
     dms_pat = r"(\d+(?:\.\d+)?)\s*[°d]\s*(\d+(?:\.\d+)?)\s*['′m]\s*(\d+(?:\.\d+)?)\s*[\"″s]?\s*([NSEWnsew])"
     matches = re.findall(dms_pat, s)
     if len(matches) == 2:
@@ -228,7 +227,6 @@ def parse_coords_text(text):
                 vals["lon"] = round(dec, 6)
         if "lat" in vals and "lon" in vals:
             return vals["lat"], vals["lon"]
-    # صيغة عشرية: 21.10342, 39.25058
     nums = re.findall(r"[-+]?\d+\.\d+", s)
     if len(nums) >= 2:
         la, lo = float(nums[0]), float(nums[1])
@@ -311,7 +309,6 @@ def fetch_real_satellite_textures(lat_r, lon_r, land_l_r, land_w_r, rot_deg_r):
 
 def inspect_site_auto(lat_v, lon_v, roof_pil_img, gemini_api_key=""):
     """يفحص الموقع عبر 3 طبقات: 1) Gemini Vision AI (إن توفر مفتاح)، 2) OpenStreetMap Overpass GIS، 3) تحليل بصري لصورة القمر."""
-    # الطبقة 1: ذكاء اصطناعي بصري حقيقي (Gemini Vision) عند إدخال المفتاح المجاني
     if gemini_api_key and roof_pil_img is not None:
         try:
             buf = io.BytesIO()
@@ -345,7 +342,6 @@ def inspect_site_auto(lat_v, lon_v, roof_pil_img, gemini_api_key=""):
         except Exception:
             pass
 
-    # الطبقة 2: فحص OpenStreetMap Overpass API (مجاني 100% — يكتشف الهناجر والمواقف والأراضي والمباني)
     osm_tags = {}
     try:
         q = f"""
@@ -385,7 +381,6 @@ def inspect_site_auto(lat_v, lon_v, roof_pil_img, gemini_api_key=""):
     if lu_tag in ("farmland", "orchard", "meadow", "grass", "desert", "brownfield", "greenfield", "quarry"):
         return {"site_type": "ground_mount", "exposure": "C", "bldg_h": 0.0, "source": "OpenStreetMap GIS", "reason": f"Detected open/agricultural land (landuse={lu_tag}) → Ground-mount I-Beam + diagonal bracing + deep RC pedestals."}
 
-    # الطبقة 3: تحليل بصري لصورة القمر الصناعي الحقيقية (عند عدم وجود وسم في الخريطة)
     if roof_pil_img is not None:
         small = roof_pil_img.resize((64, 64))
         px = list(small.getdata())
@@ -393,10 +388,9 @@ def inspect_site_auto(lat_v, lon_v, roof_pil_img, gemini_api_key=""):
         avg_r = sum(p[0] for p in px) / n_px
         avg_g = sum(p[1] for p in px) / n_px
         avg_b = sum(p[2] for p in px) / n_px
-        # مؤشر الألوان (تراب/صحراء مقابل معدن أبيض/رمادي مزرق مقابل أسفلت داكن مقابل زراعة خضراء)
         sat_warm = avg_r - avg_b
         brightness = (avg_r + avg_g + avg_b) / 3.0
-        var_lum = sum((((p[0]+p[1]+p[2])/3.0 - brightness) ** 2) for p in px) / n_px
+        var_lum = sum((((p[0] + p[1] + p[2]) / 3.0 - brightness) ** 2) for p in px) / n_px
         std_lum = math.sqrt(var_lum)
 
         if avg_g > avg_r + 6 and avg_g > avg_b + 6:
@@ -439,7 +433,14 @@ def extract_dims_from_geojson(drawing):
         rot_deg -= 180
     while rot_deg < -90:
         rot_deg += 180
-    return {"lat": round(lat0, 5), "lon": round(lon0, 5), "length_m": round(max(4.0, max(d1, d2)), 2), "width_m": round(max(4.0, min(d1, d2)), 2), "area_m2": round(area, 1), "rot_deg": round(rot_deg, 1)}
+    return {
+        "lat": round(lat0, 5),
+        "lon": round(lon0, 5),
+        "length_m": round(max(4.0, max(d1, d2)), 2),
+        "width_m": round(max(4.0, min(d1, d2)), 2),
+        "area_m2": round(area, 1),
+        "rot_deg": round(rot_deg, 1),
+    }
 
 
 # تهيئة حالة الجلسة
@@ -476,7 +477,13 @@ if b_ai.button(T["auto_inspect"], type="primary", use_container_width=True):
     parsed = parse_coords_text(coord_txt)
     if parsed:
         st.session_state.lat, st.session_state.lon = parsed
-    _, _, _, pil_crop = fetch_real_satellite_textures(round(st.session_state.lat, 5), round(st.session_state.lon, 5), round(st.session_state.land_l, 1), round(st.session_state.land_w, 1), round(st.session_state.site_rot, 1))
+    _, _, _, pil_crop = fetch_real_satellite_textures(
+        round(st.session_state.lat, 5),
+        round(st.session_state.lon, 5),
+        round(st.session_state.land_l, 1),
+        round(st.session_state.land_w, 1),
+        round(st.session_state.site_rot, 1),
+    )
     res = inspect_site_auto(st.session_state.lat, st.session_state.lon, pil_crop, gemini_key)
     st.session_state.site_type = res["site_type"]
     st.session_state.exposure = res["exposure"]
@@ -518,7 +525,12 @@ walkway_w = c_ww.slider(T["walkway"], 0.4, 1.5, 0.70, 0.05)
 stair_h, stair_clr, stair_mode = 3.0, 0.3, "canopy_over"
 obs_x, obs_y, obs_l, obs_w = round(land_l - 6.0, 1), round(land_w * 0.35, 1), 4.5, 4.0
 if site_type in ["elevated_roof_canopy", "concrete_roof"]:
-    stair_mode = st.sidebar.selectbox(T["stair_mode"], list(T["stair_modes"].keys()), index=0 if site_type == "elevated_roof_canopy" else 1, format_func=lambda k: T["stair_modes"][k])
+    stair_mode = st.sidebar.selectbox(
+        T["stair_mode"],
+        list(T["stair_modes"].keys()),
+        index=0 if site_type == "elevated_roof_canopy" else 1,
+        format_func=lambda k: T["stair_modes"][k],
+    )
     c_sh, c_sc = st.sidebar.columns(2)
     stair_h = c_sh.number_input(T["stair_h"], 1.5, 6.0, 3.0, 0.1)
     stair_clr = c_sc.number_input(T["stair_clr"], 0.1, 1.5, 0.3, 0.05)
@@ -530,7 +542,15 @@ if site_type in ["elevated_roof_canopy", "concrete_roof"]:
         obs_l = oc3.number_input("L (m)", 0.0, float(land_l), 4.5, 0.5)
         obs_w = oc4.number_input("W (m)", 0.0, float(land_w), 4.0, 0.5)
 
-default_tilt = 5.0 if site_type == "metal_hangar" else (12.0 if site_type in ["elevated_roof_canopy", "concrete_roof"] else (10.0 if site_type == "carport" else round(min(30.0, max(15.0, abs(lat))), 1)))
+default_tilt = (
+    5.0
+    if site_type == "metal_hangar"
+    else (
+        12.0
+        if site_type in ["elevated_roof_canopy", "concrete_roof"]
+        else (10.0 if site_type == "carport" else round(min(30.0, max(15.0, abs(lat))), 1))
+    )
+)
 tilt_deg = st.sidebar.slider(T["roof_tilt"], 3.0, 35.0, float(default_tilt), 0.5)
 pitch_override = st.sidebar.number_input(T["pitch_override"], 0.0, 15.0, 0.0, 0.1)
 exclude_str = st.sidebar.text_input(T["exclude_ids"], value="")
@@ -562,35 +582,34 @@ excluded_ids = {int(tok.strip()) for tok in exclude_str.replace("،", ",").split
 # 4. محرك الأكواد الهندسية الحقيقية (ASCE 7-22 Wind + ACI 318 Foundations + IEC 62548)
 # ==============================================================================
 psh, t_min, t_max, ws_avg, ws_peak, climate_src = fetch_nasa_climate(round(lat, 3), round(lon, 3))
-ground_b64, roof_b64, ground_span_m, _ = fetch_real_satellite_textures(round(lat, 5), round(lon, 5), round(land_l, 1), round(land_w, 1), round(site_rot, 1))
+ground_b64, roof_b64, ground_span_m, _ = fetch_real_satellite_textures(
+    round(lat, 5), round(lon, 5), round(land_l, 1), round(land_w, 1), round(site_rot, 1)
+)
 
-# حساب ضغط الرياح وفق ASCE 7-22 (3-second gust V in m/s)
-V_ms = max(38.9, round(ws_peak * 2.8, 1))  # حد أدنى 140 كم/ساعة (38.9 م/ث) وفق الكود السعودي SBC 301
+V_ms = max(38.9, round(ws_peak * 2.8, 1))
 design_wind_kmh = round(V_ms * 3.6, 1)
 z_eff = max(4.6, (bldg_h if is_roof else 0.0) + 2.5)
 Kz_map = {"B": 0.57 * (z_eff / 4.6) ** 0.22, "C": 0.85 * (z_eff / 4.6) ** 0.16, "D": 1.03 * (z_eff / 4.6) ** 0.13}
 Kz = round(min(1.45, Kz_map[exposure_cat]), 2)
 Kd = 0.85
-qz_kpa = round((0.613 * Kz * 1.0 * Kd * (V_ms ** 2)) / 1000.0, 3)  # kN/m²
+qz_kpa = round((0.613 * Kz * 1.0 * Kd * (V_ms ** 2)) / 1000.0, 3)
 
 tilt_rad = math.radians(tilt_deg)
-# معامل صافي ضغط الرياح (GCrn / CN) يختلف جذرياً بين الهنجر والسطح والمظلة والأرض
 if site_type == "metal_hangar":
     rows_per_table = 1
     front_h = 0.10
-    net_uplift_kpa = round(qz_kpa * 0.75, 2)  # Flush mount low uplift
+    net_uplift_kpa = round(qz_kpa * 0.75, 2)
     pedestal_dim = (0.0, 0.0, 0.0)
     col_profile = "None (Flush Aluminum Mini-Rails 40x45mm)"
     found_spec = "ZERO CONCRETE — Standing Seam S-5!/Kliplok Clamps + EPDM Seals (Non-Penetrating)"
     struct_spec = "Anodized Aluminum 6005-T5 Rails + Stainless A2-70 Mid/End Clamps"
-    col_spacing_x = 1.8  # تباعد المشابك على المدادات
+    col_spacing_x = 1.8
     steel_kg_per_kw, struct_price_per_kw, civil_unit_price = 12.0, 185.0, 0.0
     code_notes = f"ASCE 7-22 Flush Roof Mount: Uplift={net_uplift_kpa} kN/m² | Roof Dead Load≈14.2 kg/m² (SAFE for Metal Purlins)"
 elif site_type == "concrete_roof":
     rows_per_table = 1
     front_h = 0.35
-    net_uplift_kpa = round(qz_kpa * 0.95, 2)  # Ballasted + Wind Deflector reduces uplift
-    # حساب وزن ثقل الخرسانة المطلوب لكل لوح (مقاومة الرفع والانزلاق SF=1.5)
+    net_uplift_kpa = round(qz_kpa * 0.95, 2)
     p_area = panel["len_m"] * panel["wid_m"]
     ballast_kg_per_panel = max(45.0, round((net_uplift_kpa * p_area * 100.0 * 0.65) - panel["wt_kg"], 0))
     b_vol_each = max(0.025, round((ballast_kg_per_panel / 2.0) / 2400.0, 3))
@@ -617,8 +636,7 @@ elif site_type == "carport":
     rows_per_table = 2
     front_h = 2.75
     net_uplift_kpa = round(qz_kpa * 1.55, 2)
-    # حساب حجم القاعدة المسلحة الضخمة لمقاومة عزم الكابولي (ACI 318)
-    trib_area = (2 * panel["len_m"]) * 5.0  # باكية مواقف سيارتين بعرض 5م
+    trib_area = (2 * panel["len_m"]) * 5.0
     uplift_kn = net_uplift_kpa * trib_area
     req_vol = max(0.85, round((uplift_kn * 1.5) / 23.5, 2))
     side_m = round(max(0.90, min(1.60, (req_vol / 1.1) ** 0.5)), 2)
@@ -629,7 +647,7 @@ elif site_type == "carport":
     col_spacing_x = 5.0
     steel_kg_per_kw, struct_price_per_kw, civil_unit_price = 72.0, 740.0, 720.0
     code_notes = f"ASCE 7-22 / ACI 318 Carport: Uplift={uplift_kn:.1f} kN/bay | Auto-Sized Footing={side_m}×{side_m}×1.10m (Overturning SF≥1.5 PASS)"
-else:  # ground_mount
+else:
     rows_per_table = 2
     front_h = 1.20
     net_uplift_kpa = round(qz_kpa * 1.35, 2)
@@ -653,10 +671,7 @@ rear_h = round(front_h + delta_h, 2)
 
 alpha_winter = max(18.0, (90.0 - abs(lat) - 23.45) * 0.65)
 shadow_gap = delta_h / math.tan(math.radians(alpha_winter)) if site_type != "metal_hangar" else walkway_w
-if site_type == "carport":
-    min_gap = 5.5  # حارة مرور سيارات بين صفوف المظلات
-else:
-    min_gap = max(walkway_w, shadow_gap)
+min_gap = 5.5 if site_type == "carport" else max(walkway_w, shadow_gap)
 clear_row_gap = round(min_gap, 2)
 auto_pitch = round(table_horiz_depth + clear_row_gap, 2)
 row_pitch = round(pitch_override, 2) if pitch_override >= table_horiz_depth + 0.3 else auto_pitch
@@ -685,7 +700,12 @@ for r in range(num_rows_fit):
             pid += 1
             hits_obs = False
             if site_type in ["elevated_roof_canopy", "concrete_roof"] and stair_mode == "cutout_around" and obs_l > 0 and obs_w > 0:
-                if not (x_base + panel["wid_m"] <= obs_x - 0.3 or x_base >= obs_x + obs_l + 0.3 or y_p + p_h_proj <= obs_y - 0.3 or y_p >= obs_y + obs_w + 0.3):
+                if not (
+                    x_base + panel["wid_m"] <= obs_x - 0.3
+                    or x_base >= obs_x + obs_l + 0.3
+                    or y_p + p_h_proj <= obs_y - 0.3
+                    or y_p >= obs_y + obs_w + 0.3
+                ):
                     hits_obs = True
             if not hits_obs and pid not in excluded_ids:
                 candidate_panels.append({"id": pid, "x": round(x_base, 3), "y": round(y_p, 3), "y_row": round(y_base, 3)})
@@ -736,12 +756,11 @@ num_inverters = max(1, math.ceil(actual_dc_kwp / inv["max_pv_kw"]), math.ceil(nu
 dc_ac_ratio = round(actual_dc_kwp / (num_inverters * inv["power_kw"]), 2)
 annual_yield_kwh = round(actual_dc_kwp * psh * 365 * 0.81, 0)
 
-# حساب كمية الخرسانة والحديد بدقة حسب نوع الموقع
 if site_type == "metal_hangar":
     concrete_vol = 0.0
     total_foundations = 0
 elif site_type == "carport":
-    total_foundations = len(columns_geom)  # عمود مركزي واحد لكل باكية T-Frame
+    total_foundations = len(columns_geom)
     concrete_vol = round(total_foundations * pedestal_dim[0] * pedestal_dim[1] * pedestal_dim[2], 2)
 else:
     total_foundations = len(columns_geom) * 2
@@ -775,7 +794,10 @@ grand_total = round(sum(r[3] * r[4] for r in boq_rows), 2)
 def build_dxf_bytes():
     doc = ezdxf.new("R2010")
     msp = doc.modelspace()
-    for lname, col in [("01_BOUNDARY", 3), ("02_SOLAR_PANELS", 5), ("03_FOUNDATIONS_CLAMPS", 1), ("04_STRUCTURE", 7), ("05_ANNOTATIONS", 2), ("06_WALKWAYS", 4), ("07_OBSTACLE", 6)]:
+    for lname, col in [
+        ("01_BOUNDARY", 3), ("02_SOLAR_PANELS", 5), ("03_FOUNDATIONS_CLAMPS", 1),
+        ("04_STRUCTURE", 7), ("05_ANNOTATIONS", 2), ("06_WALKWAYS", 4), ("07_OBSTACLE", 6),
+    ]:
         doc.layers.add(lname, color=col)
     msp.add_lwpolyline([(0, 0), (land_l, 0), (land_l, land_w), (0, land_w)], close=True, dxfattribs={"layer": "01_BOUNDARY"})
     for p in panels_geom:
@@ -789,8 +811,9 @@ def build_dxf_bytes():
             ys = [col["y_mid"]] if site_type == "carport" else [col["y_front"], col["y_rear"]]
             for cy in ys:
                 cx = col["x"]
-                msp.add_lwpolyline([(cx - pw/2, cy - pl/2), (cx + pw/2, cy - pl/2), (cx + pw/2, cy + pl/2), (cx - pw/2, cy + pl/2)], close=True, dxfattribs={"layer": "03_FOUNDATIONS_CLAMPS"})
-    msp.add_text(f"PROJECT: {project_name} | TYPE: {site_type.upper()} | {actual_dc_kwp} kWp ({total_panels}x {panel['name']})", height=0.55, dxfattribs={"layer": "05_ANNOTATIONS"}).set_placement((0, -2.0))
+                msp.add_lwpolyline([(cx - pw / 2, cy - pl / 2), (cx + pw / 2, cy - pl / 2), (cx + pw / 2, cy + pl / 2), (cx - pw / 2, cy + pl / 2)], close=True, dxfattribs={"layer": "03_FOUNDATIONS_CLAMPS"})
+    p_name = panel["name"]
+    msp.add_text(f"PROJECT: {project_name} | TYPE: {site_type.upper()} | {actual_dc_kwp} kWp ({total_panels}x {p_name})", height=0.55, dxfattribs={"layer": "05_ANNOTATIONS"}).set_placement((0, -2.0))
     msp.add_text(f"COORDS: {lat}, {lon} | {code_notes}", height=0.42, dxfattribs={"layer": "05_ANNOTATIONS"}).set_placement((0, -3.2))
     stream = io.StringIO()
     doc.write(stream)
@@ -799,44 +822,78 @@ def build_dxf_bytes():
 
 def build_ifc_bytes():
     chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$"
+
     def ifc_guid():
         n = uuid.uuid4().int
         out = []
         for _ in range(22):
-            out.append(chars[n & 63]); n >>= 6
+            out.append(chars[n & 63])
+            n >>= 6
         return "".join(out)
+
     def to_dms(val):
-        s = -1 if val < 0 else 1; a = abs(val); d = int(a); m = int((a - d) * 60); sec = int(((a - d) * 60 - m) * 60)
+        s = -1 if val < 0 else 1
+        a = abs(val)
+        d = int(a)
+        m = int((a - d) * 60)
+        sec = int(((a - d) * 60 - m) * 60)
         return f"({s*d},{s*m},{s*sec},0)"
+
     lines, eid = [], [0]
+
     def add(s):
-        eid[0] += 1; lines.append(f"#{eid[0]}={s};"); return f"#{eid[0]}"
+        eid[0] += 1
+        lines.append(f"#{eid[0]}={s};")
+        return f"#{eid[0]}"
+
     p_org = add("IFCORGANIZATION($,'Solar AI Platform v3',$,$,$)")
     p_per = add("IFCPERSON($,'Engineer','Solar',$,$,$,$,$)")
-    oh = add(f"IFCOWNERHISTORY({add(f'IFCPERSONANDORGANIZATION({p_per},{p_org},$)')},{add(f'IFCAPPLICATION({p_org},\"3.0\",\"SolarAI\",\"SolarAI\")')},$,.ADDED.,$,$,$,0)")
-    u_ass = add(f"IFCUNITASSIGNMENT(({add('IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)')},{add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)')}))")
-    pt0, dz, dx = add("IFCCARTESIANPOINT((0.,0.,0.))"), add("IFCDIRECTION((0.,0.,1.))"), add("IFCDIRECTION((1.,0.,0.))")
+    p_po = add(f"IFCPERSONANDORGANIZATION({p_per},{p_org},$)")
+    p_app = add(f"IFCAPPLICATION({p_org},'3.0','SolarAI','SolarAI')")
+    oh = add(f"IFCOWNERHISTORY({p_po},{p_app},$,.ADDED.,$,$,$,0)")
+
+    u_len = add("IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)")
+    u_area = add("IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)")
+    u_ass = add(f"IFCUNITASSIGNMENT(({u_len},{u_area}))")
+
+    pt0 = add("IFCCARTESIANPOINT((0.,0.,0.))")
+    dz = add("IFCDIRECTION((0.,0.,1.))")
+    dx = add("IFCDIRECTION((1.,0.,0.))")
     ax0 = add(f"IFCAXIS2PLACEMENT3D({pt0},{dz},{dx})")
     ctx = add(f"IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-5,{ax0},$)")
     sub = add(f"IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,{ctx},$,.MODEL_VIEW.,$)")
+
     proj = add(f"IFCPROJECT('{ifc_guid()}',{oh},'{project_name}','{site_type}',$,$,$,({ctx}),{u_ass})")
     spl = add(f"IFCLOCALPLACEMENT($,{ax0})")
     site = add(f"IFCSITE('{ifc_guid()}',{oh},'SolarSite','{site_type}',$,{spl},$,$,.ELEMENT.,{to_dms(lat)},{to_dms(lon)},0.,$,$)")
     bpl = add(f"IFCLOCALPLACEMENT({spl},{ax0})")
     bldg = add(f"IFCBUILDING('{ifc_guid()}',{oh},'Host','Host',$,{bpl},$,$,.ELEMENT.,$,$,$)")
-    st_pl = add(f"IFCLOCALPLACEMENT({bpl},{add(f'IFCAXIS2PLACEMENT3D({add(f\"IFCCARTESIANPOINT((0.,0.,{bldg_h:.3f}))\")},{dz},{dx})')})")
+
+    st_pt = add(f"IFCCARTESIANPOINT((0.,0.,{bldg_h:.3f}))")
+    st_ax = add(f"IFCAXIS2PLACEMENT3D({st_pt},{dz},{dx})")
+    st_pl = add(f"IFCLOCALPLACEMENT({bpl},{st_ax})")
     storey = add(f"IFCBUILDINGSTOREY('{ifc_guid()}',{oh},'MountingLevel','{site_type}',$,{st_pl},$,$,.ELEMENT.,{bldg_h:.3f})")
+
     add(f"IFCRELAGGREGATES('{ifc_guid()}',{oh},$,$,{proj},({site}))")
     add(f"IFCRELAGGREGATES('{ifc_guid()}',{oh},$,$,{site},({bldg}))")
     add(f"IFCRELAGGREGATES('{ifc_guid()}',{oh},$,$,{bldg},({storey}))")
-    ax2d = add(f"IFCAXIS2PLACEMENT2D({add('IFCCARTESIANPOINT((0.,0.))')},$)")
+
+    pt2d = add("IFCCARTESIANPOINT((0.,0.))")
+    ax2d = add(f"IFCAXIS2PLACEMENT2D({pt2d},$)")
     dpz = add(f"IFCDIRECTION((0.,{-math.sin(tilt_rad):.6f},{math.cos(tilt_rad):.6f}))")
+
     elems = []
+
     def add_box(cls, pre, nm, x, y, z, w, d, h, tilt=False):
-        loc = add(f"IFCLOCALPLACEMENT({st_pl},{add(f'IFCAXIS2PLACEMENT3D({add(f\"IFCCARTESIANPOINT(({x:.3f},{y:.3f},{z:.3f}))\")},{dpz if tilt else dz},{dx})')})")
-        solid = add(f"IFCEXTRUDEDAREASOLID({add(f'IFCRECTANGLEPROFILEDEF(.AREA.,$,{ax2d},{w:.3f},{d:.3f})')},{ax0},{dz},{h:.3f})")
-        prep = add(f"IFCPRODUCTDEFINITIONSHAPE($,$,({add(f'IFCSHAPEREPRESENTATION({sub},\"Body\",\"SweptSolid\",({solid}))')}))")
+        b_pt = add(f"IFCCARTESIANPOINT(({x:.3f},{y:.3f},{z:.3f}))")
+        b_ax = add(f"IFCAXIS2PLACEMENT3D({b_pt},{dpz if tilt else dz},{dx})")
+        loc = add(f"IFCLOCALPLACEMENT({st_pl},{b_ax})")
+        prof = add(f"IFCRECTANGLEPROFILEDEF(.AREA.,$,{ax2d},{w:.3f},{d:.3f})")
+        solid = add(f"IFCEXTRUDEDAREASOLID({prof},{ax0},{dz},{h:.3f})")
+        srep = add(f"IFCSHAPEREPRESENTATION({sub},'Body','SweptSolid',({solid}))")
+        prep = add(f"IFCPRODUCTDEFINITIONSHAPE($,$,({srep}))")
         elems.append(add(f"{cls}('{ifc_guid()}',{oh},'{nm}',$,$,{loc},{prep},$,.{pre}.)"))
+
     for i, c in enumerate(columns_geom, 1):
         cx = c["x"]
         if site_type == "metal_hangar":
@@ -853,42 +910,68 @@ def build_ifc_bytes():
             add_box("IFCCOLUMN", "COLUMN", f"Col_F_{i}", cx, c["y_front"], 0.0, 0.12, 0.12, front_h)
             add_box("IFCCOLUMN", "COLUMN", f"Col_R_{i}", cx, c["y_rear"], 0.0, 0.12, 0.12, rear_h)
             add_box("IFCBEAM", "BEAM", f"Rafter_{i}", cx, c["y_mid"], (front_h + rear_h) / 2.0, 0.10, table_sloped_len, 0.12, tilt=True)
+
     for p in panels_geom:
         px, py = p["x"] + panel["wid_m"] / 2.0, p["y"] + p_h_proj / 2.0
         pz = front_h + (py - p["y_row"]) * math.tan(tilt_rad) + 0.08
-        add_box("IFCPLATE", "SHEET", f"PV_{p['id']}", px, py, pz, panel["wid_m"] - 0.02, panel["len_m"] - 0.02, 0.035, tilt=True)
+        pid_val = p["id"]
+        add_box("IFCPLATE", "SHEET", f"PV_{pid_val}", px, py, pz, panel["wid_m"] - 0.02, panel["len_m"] - 0.02, 0.035, tilt=True)
+
     if elems:
-        add(f"IFCRELCONTAINEDINSPATIALSTRUCTURE('{ifc_guid()}',{oh},'PV',$,({','.join(elems)}),{storey})")
-    hdr = f"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');\nFILE_NAME('{project_name}.ifc','2026-12-27T00:00:00',('Eng'),('SolarAI'),'IFC4','SolarAI','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n"
+        elems_str = ",".join(elems)
+        add(f"IFCRELCONTAINEDINSPATIALSTRUCTURE('{ifc_guid()}',{oh},'PV',$,({elems_str}),{storey})")
+
+    hdr = (
+        "ISO-10303-21;\n"
+        "HEADER;\n"
+        "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');\n"
+        f"FILE_NAME('{project_name}.ifc','2026-12-27T00:00:00',('Eng'),('SolarAI'),'IFC4','SolarAI','');\n"
+        "FILE_SCHEMA(('IFC4'));\n"
+        "ENDSEC;\n"
+        "DATA;\n"
+    )
     return (hdr + "\n".join(lines) + "\nENDSEC;\nEND-ISO-10303-21;\n").encode("utf-8")
 
 
 def build_excel_bytes():
-    wb = openpyxl.Workbook(); ws = wb.active; ws.title = "BOQ_Codes"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "BOQ_Codes"
     if lang_choice == "ar":
         ws.views.sheetView[0].rightToLeft = True
     hf, sf = PatternFill("solid", start_color="1E3A5F"), PatternFill("solid", start_color="E8F1F8")
     wb_f, bf = Font(color="FFFFFF", bold=True, size=11), Font(bold=True, size=11)
-    ws.append([T["title"]]); ws["A1"].font, ws["A1"].fill = wb_f, hf; ws.merge_cells("A1:F1")
+    ws.append([T["title"]])
+    ws["A1"].font, ws["A1"].fill = wb_f, hf
+    ws.merge_cells("A1:F1")
     ws.append([T["proj_name"], project_name, "Coordinates", f"{lat}, {lon}"])
     ws.append([T["site_type"], T["sites"][site_type], "Wind / Exposure", f"{design_wind_kmh} km/h (Exp {exposure_cat}, qz={qz_kpa} kN/m²)"])
     ws.append(["Structural Check", code_notes, "Strings", f"{num_strings}×{ideal_per_str} (Cold Voc={round(voc_cold*ideal_per_str,1)}V)"])
-    ws.append([]); ws.append(T["boq_cols"])
+    ws.append([])
+    ws.append(T["boq_cols"])
     hr = ws.max_row
-    for ci in range(1, 7): ws.cell(hr, ci).fill, ws.cell(hr, ci).font = hf, wb_f
-    for r in boq_rows: ws.append([r[0], r[1], r[2], r[3], r[4], round(r[3]*r[4], 2)])
+    for ci in range(1, 7):
+        ws.cell(hr, ci).fill, ws.cell(hr, ci).font = hf, wb_f
+    for r in boq_rows:
+        ws.append([r[0], r[1], r[2], r[3], r[4], round(r[3] * r[4], 2)])
     ws.append([T["kpi_cost"], "", "", "", currency, grand_total])
     tr = ws.max_row
-    for ci in range(1, 7): ws.cell(tr, ci).fill, ws.cell(tr, ci).font = sf, bf
-    for cl, w in zip(["A", "B", "C", "D", "E", "F"], [28, 56, 10, 12, 16, 18]): ws.column_dimensions[cl].width = w
-    buf = io.BytesIO(); wb.save(buf); return buf.getvalue()
+    for ci in range(1, 7):
+        ws.cell(tr, ci).fill, ws.cell(tr, ci).font = sf, bf
+    for cl, w in zip(["A", "B", "C", "D", "E", "F"], [28, 56, 10, 12, 16, 18]):
+        ws.column_dimensions[cl].width = w
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
 
 # ==============================================================================
 # 6. الواجهة الرئيسية + شريط فحص الكود + التبويبات الأربعة
 # ==============================================================================
 st.title(T["title"])
 st.caption(T["subtitle"])
-st.info(f"🛡️ **Active Code Engine ({T['sites'][site_type]}):** {code_notes}")
+site_label = T["sites"][site_type]
+st.info(f"🛡️ **Active Code Engine ({site_label}):** {code_notes}")
 
 m1, m2, m3, m4 = st.columns(4)
 m1.metric(T["kpi_panels"], f"{total_panels} pcs", f"Max Fit: {max_panels_roof}")
@@ -932,17 +1015,20 @@ with tab_map:
 
     c_act1, c_act2 = st.columns(2)
     if clicked and (abs(clicked["lat"] - lat) > 1e-5 or abs(clicked["lng"] - lon) > 1e-5):
-        c_act1.warning(f"📍 **{T['clicked_msg']}** `{clicked['lat']:.5f}, {clicked['lng']:.5f}`")
+        c_lat_val, c_lng_val = clicked["lat"], clicked["lng"]
+        clicked_lbl = T["clicked_msg"]
+        c_act1.warning(f"📍 **{clicked_lbl}** `{c_lat_val:.5f}, {c_lng_val:.5f}`")
         if c_act1.button(T["jump_inspect"], type="primary", use_container_width=True):
-            st.session_state.lat = round(clicked["lat"], 5)
-            st.session_state.lon = round(clicked["lng"], 5)
+            st.session_state.lat = round(c_lat_val, 5)
+            st.session_state.lon = round(c_lng_val, 5)
             _, _, _, pil_c = fetch_real_satellite_textures(st.session_state.lat, st.session_state.lon, st.session_state.land_l, st.session_state.land_w, 0.0)
             res = inspect_site_auto(st.session_state.lat, st.session_state.lon, pil_c, gemini_key)
             st.session_state.site_type, st.session_state.exposure, st.session_state.bldg_h, st.session_state.ai_report = res["site_type"], res["exposure"], res["bldg_h"], res
             st.rerun()
 
     if drawn_info:
-        c_act2.success(f"**{T['drawn_detected']}** `{drawn_info['length_m']}m × {drawn_info['width_m']}m` ({drawn_info['area_m2']} m² | {drawn_info['rot_deg']}°)")
+        drawn_lbl = T["drawn_detected"]
+        c_act2.success(f"**{drawn_lbl}** `{drawn_info['length_m']}m × {drawn_info['width_m']}m` ({drawn_info['area_m2']} m² | {drawn_info['rot_deg']}°)")
         if c_act2.button(T["apply_drawn"], type="primary", use_container_width=True):
             st.session_state.lat, st.session_state.lon = drawn_info["lat"], drawn_info["lon"]
             st.session_state.land_l, st.session_state.land_w, st.session_state.site_rot = drawn_info["length_m"], drawn_info["width_m"], drawn_info["rot_deg"]
@@ -951,7 +1037,7 @@ with tab_map:
             st.session_state.site_type, st.session_state.exposure, st.session_state.bldg_h, st.session_state.ai_report = res["site_type"], res["exposure"], res["bldg_h"], res
             st.rerun()
 
-# --- التبويب 2: المحاكاة 3D التكيفية (5 أنظمة إنشائية وقواعد حقيقية مختلفة كلياً!) ---
+# --- التبويب 2: المحاكاة 3D التكيفية (5 أنظمة إنشائية وقواعد حقيقية مختلفة كلياً) ---
 with tab_3d:
     three_html = """
     <!DOCTYPE html>
@@ -1022,7 +1108,6 @@ with tab_3d:
         siteGroup.rotation.y = THREE.MathUtils.degToRad(D.siteRotDeg);
         scene.add(siteGroup);
 
-        // المبنى أو الهنجر أو أرضية المواقف
         if (D.isRoof && D.bldgH > 0.1) {
           const wallColor = (D.siteType === "metal_hangar") ? 0x94a3b8 : 0xd6cfc2;
           const wallMat = new THREE.MeshStandardMaterial({ color: wallColor, metalness: D.siteType === "metal_hangar" ? 0.5 : 0.05, roughness: 0.6 });
@@ -1031,7 +1116,6 @@ with tab_3d:
           const bMesh = new THREE.Mesh(new THREE.BoxGeometry(D.landL, D.bldgH, D.landW), [wallMat, wallMat, roofTopMat, wallMat, wallMat, wallMat]);
           bMesh.position.y = -D.bldgH / 2; bMesh.castShadow = true; bMesh.receiveShadow = true;
           siteGroup.add(bMesh);
-          // تعرجات سقف الهنجر المعدني (Corrugation Ribs)
           if (D.siteType === "metal_hangar") {
             const ribMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.7, roughness: 0.3 });
             for (let rx = -D.landL/2 + 0.5; rx < D.landL/2; rx += 1.2) {
@@ -1040,7 +1124,6 @@ with tab_3d:
             }
           }
         } else if (D.siteType === "carport") {
-          // خطوط مواقف السيارات البيضاء
           const lineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
           for (let px = -D.landL/2 + 2.5; px < D.landL/2; px += 2.5) {
             const ln = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.02, D.landW - 2), lineMat);
@@ -1076,7 +1159,6 @@ with tab_3d:
           m.castShadow = true; m.userData = { info }; siteGroup.add(m); pickables.push(m);
         }
 
-        // === بناء الهيكل والقواعد التكيفي حسب نوع الموقع ===
         D.columns.forEach((c, idx) => {
           const x3 = c.x - D.landL / 2;
           const zF = D.landW / 2 - c.y_front;
@@ -1084,7 +1166,6 @@ with tab_3d:
           const zR = D.landW / 2 - c.y_rear;
 
           if (D.siteType === "metal_hangar") {
-            // 1. هنجر معدني: بدون خرسانة وبدون أعمدة! فقط مشابك S-5! وجسور ألمنيوم منخفضة
             [zF, zR].forEach(z => {
               const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.08, 0.08), matAlu);
               clamp.position.set(x3, 0.05, z);
@@ -1097,7 +1178,6 @@ with tab_3d:
             siteGroup.add(rail); pickables.push(rail);
 
           } else if (D.siteType === "concrete_roof") {
-            // 2. سطح خرساني: بلوكات ثقل Ballast فوق عازل EPDM + مثلث ألمنيوم + مصد رياح خلفي
             [zF, zR].forEach(z => {
               const epdm = new THREE.Mesh(new THREE.BoxGeometry(D.pedestal[0]+0.06, 0.02, D.pedestal[1]+0.06), matEPDM);
               epdm.position.set(x3, 0.01, z); siteGroup.add(epdm);
@@ -1106,15 +1186,13 @@ with tab_3d:
               blk.userData = { info: `<b>Precast Ballast Block (Zero Drilling)</b><br>${D.foundSpec}` };
               siteGroup.add(blk); pickables.push(blk);
             });
-            // مثلث التثبيت المنخفض
             addBrace(new THREE.Vector3(x3, D.pedestal[2], zF), new THREE.Vector3(x3, D.pedestal[2], zR), 0.05, matAlu, "Ballast Base Rail");
             addBrace(new THREE.Vector3(x3, D.pedestal[2], zF), new THREE.Vector3(x3, D.frontH, zF), 0.05, matAlu, `Front Leg (${D.frontH}m)`);
             addBrace(new THREE.Vector3(x3, D.pedestal[2], zR), new THREE.Vector3(x3, D.rearH, zR), 0.05, matAlu, `Rear Leg (${D.rearH}m)`);
             addBrace(new THREE.Vector3(x3, D.frontH, zF), new THREE.Vector3(x3, D.rearH, zR), 0.05, matAlu, "Triangle Sloped Rail");
 
           } else if (D.siteType === "carport") {
-            // 3. مواقف سيارات: قاعدة مسلحة ضخمة + عمود مركزي ثقيل HEA 220 + شدادات ركبة كابولية
-            const fH = 0.35; // الجزء الظاهر فوق الأسفلت من القاعدة الضخمة
+            const fH = 0.35;
             const foot = new THREE.Mesh(new THREE.BoxGeometry(D.pedestal[0], fH, D.pedestal[1]), matConc);
             foot.position.set(x3, fH/2, zM); foot.castShadow = true;
             foot.userData = { info: `<b>ACI 318 Carport Spread Footing</b><br>${D.foundSpec}` };
@@ -1131,12 +1209,10 @@ with tab_3d:
             rafter.userData = { info: `<b>Cantilever Carport Rafter</b><br>Span: ${(D.tableSlopedLen+0.4).toFixed(2)}m` };
             siteGroup.add(rafter); pickables.push(rafter);
 
-            // شدادات الركبة (Knee Braces) للأمام والخلف
             addBrace(new THREE.Vector3(x3, colH - 0.85, zM), new THREE.Vector3(x3, D.frontH + 0.15, zF + 0.3), 0.10, matDarkSteel, "Carport Front Knee Brace");
             addBrace(new THREE.Vector3(x3, colH - 0.85, zM), new THREE.Vector3(x3, D.rearH - 0.15, zR - 0.3), 0.10, matDarkSteel, "Carport Rear Knee Brace");
 
           } else {
-            // 4. أرض مفتوحة (ground_mount) أو مظلة سطح مرتفعة (elevated_roof_canopy)
             const pedH = (D.siteType === "ground_mount") ? 0.35 : D.pedestal[2];
             [zF, zR].forEach(z => {
               const ped = new THREE.Mesh(new THREE.BoxGeometry(D.pedestal[0], pedH, D.pedestal[1]), matConc);
@@ -1162,7 +1238,6 @@ with tab_3d:
             rafter.userData = { info: `<b>Main Sloped Rafter</b><br>Tilt: ${D.tiltDeg}°` };
             siteGroup.add(rafter); pickables.push(rafter);
 
-            // شداد قطري مقاوم للرياح (Diagonal Bracing) في الأرض المفتوحة والمظلة المرتفعة
             if (D.siteType === "ground_mount") {
               addBrace(new THREE.Vector3(x3, pedH + 0.15, zF), new THREE.Vector3(x3, D.rearH - 0.25, zR), 0.06, matSteel, "Diagonal Wind Brace (ASCE 7)");
             } else if (D.siteType === "elevated_roof_canopy" && c.is_end) {
@@ -1172,7 +1247,6 @@ with tab_3d:
           }
         });
 
-        // ممرات الصيانة
         D.walkways.forEach((w, idx) => {
           const wm = new THREE.Mesh(new THREE.BoxGeometry(w.l, 0.045, w.w), matWalk);
           wm.position.set(w.x + w.l/2 - D.landL/2, D.siteType === "elevated_roof_canopy" ? D.frontH - 0.15 : 0.04, D.landW/2 - (w.y + w.w/2));
@@ -1180,7 +1254,6 @@ with tab_3d:
           siteGroup.add(wm); pickables.push(wm);
         });
 
-        // الألواح الشمسية
         const panelsGroup = new THREE.Group();
         const pGeo = new THREE.BoxGeometry(D.panelW - 0.02, 0.035, D.panelL - 0.02);
         const eGeo = new THREE.EdgesGeometry(pGeo);
@@ -1340,13 +1413,25 @@ with tab_boq:
         f"- **Exposure / Velocity Pressure:** `Exp {exposure_cat}` | `Kz = {Kz}` | **`qz = {qz_kpa} kN/m²`**\n"
         f"- **Net Uplift Pressure:** **`{net_uplift_kpa} kN/m²`** | Temp: `{t_min}°C / {t_max}°C`"
     )
+    max_dc_v = inv["max_dc_v"]
     c2.success(
         f"**Auto-Selected Structural & Electrical Spec**\n\n"
         f"- **Foundation:** {found_spec}\n"
         f"- **Structure:** {col_profile}\n"
-        f"- **Strings (IEC 62548):** `{num_strings} × {ideal_per_str}` (`Cold Voc = {round(voc_cold*ideal_per_str,1)}V <= {inv['max_dc_v']}V`)\n"
+        f"- **Strings (IEC 62548):** `{num_strings} × {ideal_per_str}` (`Cold Voc = {round(voc_cold*ideal_per_str,1)}V <= {max_dc_v}V`)\n"
         f"- **Concrete:** `{concrete_vol} m³` | **Steel/Alu:** `{steel_wt_kg} kg`"
     )
-    table_data = [{T["boq_cols"][0]: r[0], T["boq_cols"][1]: r[1], T["boq_cols"][2]: r[2], T["boq_cols"][3]: r[3], f"{T['boq_cols'][4]} ({currency})": r[4], f"{T['boq_cols'][5]} ({currency})": round(r[3]*r[4], 2)} for r in boq_rows]
+    table_data = [
+        {
+            T["boq_cols"][0]: r[0],
+            T["boq_cols"][1]: r[1],
+            T["boq_cols"][2]: r[2],
+            T["boq_cols"][3]: r[3],
+            f"{T['boq_cols'][4]} ({currency})": r[4],
+            f"{T['boq_cols'][5]} ({currency})": round(r[3] * r[4], 2),
+        }
+        for r in boq_rows
+    ]
     st.dataframe(table_data, use_container_width=True, hide_index=True)
-    st.markdown(f"### 💰 {T['kpi_cost']}: **{grand_total:,.2f} {currency}**")
+    cost_lbl = T["kpi_cost"]
+    st.markdown(f"### 💰 {cost_lbl}: **{grand_total:,.2f} {currency}**")
