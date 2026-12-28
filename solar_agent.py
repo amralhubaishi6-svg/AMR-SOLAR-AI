@@ -331,6 +331,8 @@ def _execute_tool(fn_name: str, args: dict, state: dict, api_key: str, lang: str
         cfg = build_cfg_from_state(state)
         climate = fetch_nasa_climate(round(cfg["lat"], 3), round(cfg["lon"], 3))
         d = run_engineering_design(cfg, climate, polygon_local_xy=state.get("poly_local_xy"))
+        expected_stc_voc = round(d["ideal_per_str"] * d["panel"]["voc"], 1)
+        max_cold_voc = d["voc_cold_str"]
         return {
             "status": "ok",
             "site_type": d["site_type"],
@@ -342,7 +344,7 @@ def _execute_tool(fn_name: str, args: dict, state: dict, api_key: str, lang: str
             ],
             "iec_62446_commissioning_tests": [
                 "Visual & Mechanical Torque Witness Check (10% random torque wrench audit)",
-                f"String Open-Circuit Voltage (Voc) verification per string (Expected STC: {round(d['ideal_per_str']*d['panel']['voc'], 1)}V, max cold: {d['voc_cold_str']}V)",
+                f"String Open-Circuit Voltage (Voc) verification per string (Expected STC: {expected_stc_voc}V, max cold: {max_cold_voc}V)",
                 "Short-Circuit Current (Isc) & Polarity Check before closing DC isolators",
                 "DC Insulation Resistance Test (Riso >= 1 MOhm at 1000V DC test voltage)",
                 "Protective Earthing & Equipotential Bonding Continuity (< 2 Ohm earth pit resistance)",
@@ -363,10 +365,10 @@ def run_solar_agent_turn(
     attached_name: str = None,
 ) -> dict:
     """
-    يدير دورة محادثة كاملة مع مهندس الذكاء الاصطناعي عبر Gemini 2.5 Function Calling:
+    يدير دورة محادثة كاملة مع مهندس الذكاء الاصطناعي عبر Gemini Function Calling:
     - يقرأ النص + أي صورة موقع أو ملف PDF مرفق.
     - يستدعي أدوات الهندسة تلقائياً في حلقة حتى يكتمل التحليل والتصميم.
-    - يعيد الرد الهندسي الكامل + قائمة الخطوات والأدوات التي نفّذها.
+    - يكتشف النماذج المتاحة تلقائياً على حساب Google AI Studio لضمان عدم توقف الاتصال.
     """
     if not api_key or not api_key.strip():
         return {
@@ -380,7 +382,6 @@ def run_solar_agent_turn(
             "design_changed": False,
         }
 
-    # ملخص حي لحالة المشروع الحالية يراه المهندس قبل الإجابة
     cur_cfg = build_cfg_from_state(state)
     context_snapshot = (
         f"[ACTIVE PROJECT STATE] Project={state['project_name']}, Coords=({cur_cfg['lat']}, {cur_cfg['lon']}), "
@@ -390,7 +391,6 @@ def run_solar_agent_turn(
         f"Panel={cur_cfg['panel_key']}, Inverter={cur_cfg['inverter_key']}, UI_Lang={lang}."
     )
 
-    # بناء أجزاء رسالة المستخدم الحالية (نص + صورة أو PDF إن وُجد)
     user_parts = [{"text": f"{context_snapshot}\n\nUser Message: {user_text}"}]
     tool_trace = []
     design_changed = False
@@ -416,14 +416,13 @@ def run_solar_agent_turn(
                 }
             })
 
-    # تجهيز سجل المحادثة (آخر 8 رسائل للحفاظ على السرعة والسياق)
     contents = []
     for msg in state.get("chat_messages", [])[-8:]:
         role = "user" if msg["role"] == "user" else "model"
         contents.append({"role": role, "parts": [{"text": msg["content"]}]})
     contents.append({"role": "user", "parts": user_parts})
 
-     models_to_try = [
+    models_to_try = [
         "gemini-3.0-flash",
         "gemini-2.5-flash",
         "gemini-2.5-pro",
@@ -487,7 +486,6 @@ def run_solar_agent_turn(
 
         return None, " | ".join(errs)
 
-    # حلقة التفكير واستدعاء الأدوات (حتى 5 خطوات متتابعة)
     for _ in range(5):
         data, err = call_gemini(contents)
         if err or not data or not data.get("candidates"):
@@ -513,7 +511,6 @@ def run_solar_agent_turn(
                 "design_changed": design_changed,
             }
 
-        # الحفاظ على كامل رد النموذج كما هو (مهم لتوافق Gemini 2.5)
         contents.append(cand_content)
         fn_response_parts = []
         for fc in fn_calls:
