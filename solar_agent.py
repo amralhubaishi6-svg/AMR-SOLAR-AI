@@ -355,6 +355,53 @@ def _execute_tool(fn_name: str, args: dict, state: dict, api_key: str, lang: str
     return {"status": "error", "message": f"Unknown tool: {fn_name}"}
 
 
+def _discover_chat_models(api_key: str) -> list:
+    """يجلب النماذج النصية الفعّالة على الحساب ويرتّبها من الأحدث للأقدم مع استبعاد نماذج الصور والصوت."""
+    bad_tokens = (
+        "image", "tts", "audio", "video", "veo", "imagen", "embedding",
+        "aqa", "robotics", "computer-use", "live", "transcribe", "lyria",
+        "deep-research", "2.0", "1.5", "1.0",
+    )
+
+    def model_rank(mname: str):
+        m = mname.lower()
+        ver = 0.0
+        parts = m.replace("gemini-", "").split("-")
+        try:
+            ver = float(parts[0])
+        except Exception:
+            ver = 2.9 if "latest" in m else 0.0
+        is_flash = 1 if ("flash" in m and "lite" not in m) else 0
+        is_lite = 1 if "lite" in m else 0
+        is_pro = 1 if "pro" in m else 0
+        is_stable = 0 if ("preview" in m or "exp" in m) else 1
+        return (ver, is_flash, is_lite, is_pro, is_stable, m)
+
+    found = []
+    try:
+        r = requests.get(
+            f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key.strip()}",
+            timeout=15,
+        )
+        if r.status_code == 200:
+            for item in r.json().get("models", []):
+                methods = item.get("supportedGenerationMethods", [])
+                mname = item.get("name", "").replace("models/", "")
+                low = mname.lower()
+                if "generateContent" not in methods or not low.startswith("gemini-"):
+                    continue
+                if any(tok in low for tok in bad_tokens):
+                    continue
+                found.append(mname)
+            found.sort(key=model_rank, reverse=True)
+    except Exception:
+        pass
+
+    if "gemini-flash-latest" not in found:
+        found.append("gemini-flash-latest")
+    return found[:6]
+
+
 def run_solar_agent_turn(
     user_text: str,
     state: dict,
@@ -368,7 +415,7 @@ def run_solar_agent_turn(
     يدير دورة محادثة كاملة مع مهندس الذكاء الاصطناعي عبر Gemini Function Calling:
     - يقرأ النص + أي صورة موقع أو ملف PDF مرفق.
     - يستدعي أدوات الهندسة تلقائياً في حلقة حتى يكتمل التحليل والتصميم.
-    - يكتشف النماذج المتاحة تلقائياً على حساب Google AI Studio لضمان عدم توقف الاتصال.
+    - يكتشف أحدث نموذج نصي فعّال على الحساب تلقائياً بدون تخمين.
     """
     if not api_key or not api_key.strip():
         return {
@@ -422,82 +469,52 @@ def run_solar_agent_turn(
         contents.append({"role": role, "parts": [{"text": msg["content"]}]})
     contents.append({"role": "user", "parts": user_parts})
 
-    models_to_try = [
-        "gemini-3.0-flash",
-        "gemini-2.5-flash",
-        "gemini-2.5-pro",
-        "gemini-flash-latest",
-    ]
-    active_model = models_to_try[0]
+    # اكتشاف النماذج الفعّالة على الحساب مرة واحدة وحفظها في الجلسة
+    if not state.get("_live_gemini_models"):
+        state["_live_gemini_models"] = _discover_chat_models(api_key)
 
-    def discover_live_models():
-        try:
-            r = requests.get(
-                f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key.strip()}",
-                timeout=15,
-            )
-            if r.status_code == 200:
-                found = []
-                for m in r.json().get("models", []):
-                    methods = m.get("supportedGenerationMethods", [])
-                    mname = m.get("name", "").replace("models/", "")
-                    if "generateContent" in methods and "gemini" in mname and "embedding" not in mname:
-                        found.append(mname)
-                found.sort(key=lambda x: (0 if "flash" in x else 1, x), reverse=False)
-                return found[:4]
-        except Exception:
-            pass
-        return []
+    candidate_models = list(state["_live_gemini_models"])
+    saved_active = state.get("_active_gemini_model")
+    if saved_active and saved_active in candidate_models:
+        candidate_models = [saved_active] + [m for m in candidate_models if m != saved_active]
 
     def call_gemini(curr_contents):
-        nonlocal active_model
         errs = []
-        ordered = [active_model] + [m for m in models_to_try if m != active_model]
-
-        def try_list(mlist):
-            nonlocal active_model
-            for mdl in mlist:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent?key={api_key.strip()}"
-                payload = {
-                    "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
-                    "contents": curr_contents,
-                    "tools": TOOLS_SCHEMA,
-                    "generationConfig": {"temperature": 0.25},
-                }
-                try:
-                    resp = requests.post(url, json=payload, timeout=45)
-                    if resp.status_code == 200:
-                        active_model = mdl
-                        return resp.json()
-                    errs.append(f"HTTP {resp.status_code} ({mdl}): {resp.text[:180]}")
-                except Exception as ex:
-                    errs.append(f"ERR ({mdl}): {ex}")
-            return None
-
-        res_ok = try_list(ordered)
-        if res_ok:
-            return res_ok, None
-
-        discovered = [m for m in discover_live_models() if m not in ordered]
-        if discovered:
-            res_ok = try_list(discovered)
-            if res_ok:
-                return res_ok, None
-
-        return None, " | ".join(errs)
+        for mdl in candidate_models:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent?key={api_key.strip()}"
+            payload = {
+                "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
+                "contents": curr_contents,
+                "tools": TOOLS_SCHEMA,
+                "generationConfig": {"temperature": 0.25},
+            }
+            try:
+                resp = requests.post(url, json=payload, timeout=90)
+                if resp.status_code == 200:
+                    state["_active_gemini_model"] = mdl
+                    return resp.json(), mdl, None
+                errs.append(f"HTTP {resp.status_code} ({mdl}): {resp.text[:160]}")
+            except Exception as ex:
+                errs.append(f"ERR ({mdl}): {ex}")
+        # إعادة الفحص مرة واحدة في حال تغيّرت القائمة
+        state["_live_gemini_models"] = []
+        return None, None, f"Models tried: {candidate_models} | " + " | ".join(errs)
 
     for _ in range(5):
-        data, err = call_gemini(contents)
+        data, used_model, err = call_gemini(contents)
         if err or not data or not data.get("candidates"):
             return {
                 "reply": (
-                    f"❌ تعذّر الاتصال بنموذج Gemini API. تأكد من صحة المفتاح في Streamlit Secrets.\n\nالتفاصيل: `{err}`"
+                    f"❌ تعذّر الاتصال بنموذج Gemini API.\n\nالتفاصيل: `{err}`"
                     if lang == "ar"
-                    else f"❌ Failed to reach Gemini API. Verify your key in Streamlit Secrets.\n\nDetails: `{err}`"
+                    else f"❌ Failed to reach Gemini API.\n\nDetails: `{err}`"
                 ),
                 "tool_trace": tool_trace,
                 "design_changed": design_changed,
             }
+
+        if used_model and f"🤖 Model: `{used_model}`" not in tool_trace:
+            tool_trace.insert(0, f"🤖 Model: `{used_model}`")
 
         cand_content = data["candidates"][0].get("content", {})
         parts = cand_content.get("parts", [])
