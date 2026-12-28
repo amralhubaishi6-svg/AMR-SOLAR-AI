@@ -423,29 +423,69 @@ def run_solar_agent_turn(
         contents.append({"role": role, "parts": [{"text": msg["content"]}]})
     contents.append({"role": "user", "parts": user_parts})
 
-    models_to_try = ["gemini-2.5-flash", "gemini-2.0-flash"]
+     models_to_try = [
+        "gemini-3.0-flash",
+        "gemini-2.5-flash",
+        "gemini-2.5-pro",
+        "gemini-flash-latest",
+    ]
     active_model = models_to_try[0]
+
+    def discover_live_models():
+        try:
+            r = requests.get(
+                f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key.strip()}",
+                timeout=15,
+            )
+            if r.status_code == 200:
+                found = []
+                for m in r.json().get("models", []):
+                    methods = m.get("supportedGenerationMethods", [])
+                    mname = m.get("name", "").replace("models/", "")
+                    if "generateContent" in methods and "gemini" in mname and "embedding" not in mname:
+                        found.append(mname)
+                found.sort(key=lambda x: (0 if "flash" in x else 1, x), reverse=False)
+                return found[:4]
+        except Exception:
+            pass
+        return []
 
     def call_gemini(curr_contents):
         nonlocal active_model
-        last_err = ""
-        for mdl in [active_model] + [m for m in models_to_try if m != active_model]:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent?key={api_key.strip()}"
-            payload = {
-                "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
-                "contents": curr_contents,
-                "tools": TOOLS_SCHEMA,
-                "generationConfig": {"temperature": 0.25},
-            }
-            try:
-                resp = requests.post(url, json=payload, timeout=45)
-                if resp.status_code == 200:
-                    active_model = mdl
-                    return resp.json(), None
-                last_err = f"HTTP {resp.status_code} ({mdl}): {resp.text[:260]}"
-            except Exception as ex:
-                last_err = str(ex)
-        return None, last_err
+        errs = []
+        ordered = [active_model] + [m for m in models_to_try if m != active_model]
+
+        def try_list(mlist):
+            nonlocal active_model
+            for mdl in mlist:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent?key={api_key.strip()}"
+                payload = {
+                    "systemInstruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
+                    "contents": curr_contents,
+                    "tools": TOOLS_SCHEMA,
+                    "generationConfig": {"temperature": 0.25},
+                }
+                try:
+                    resp = requests.post(url, json=payload, timeout=45)
+                    if resp.status_code == 200:
+                        active_model = mdl
+                        return resp.json()
+                    errs.append(f"HTTP {resp.status_code} ({mdl}): {resp.text[:180]}")
+                except Exception as ex:
+                    errs.append(f"ERR ({mdl}): {ex}")
+            return None
+
+        res_ok = try_list(ordered)
+        if res_ok:
+            return res_ok, None
+
+        discovered = [m for m in discover_live_models() if m not in ordered]
+        if discovered:
+            res_ok = try_list(discovered)
+            if res_ok:
+                return res_ok, None
+
+        return None, " | ".join(errs)
 
     # حلقة التفكير واستدعاء الأدوات (حتى 5 خطوات متتابعة)
     for _ in range(5):
